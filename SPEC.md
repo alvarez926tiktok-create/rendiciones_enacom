@@ -259,3 +259,29 @@ Registro de pagos parciales o abonos realizados por la empresa para cubrir gasto
     - **Interfaz de Usuario (Panel Administrador):**
       - Al filtrar por un colaborador con saldo pendiente, se despliega un banner de liquidación y un botón destacado en la cabecera de la tabla.
       - Modal de liquidación con desglose de comprobantes incluidos, suma total calculada, subida única de comprobante de transferencia y nota de referencia TEF.
+
+12. **Fase 12: Visor Interactivo Unificado con Zoom/Rotación y Corrección de Fondos (Ajuste y Anulación)**
+    - **Visor Unificado de Comprobantes (`components/VisorComprobanteModal.tsx`):**
+      - Componente unificado que reemplaza los visores duplicados en `PanelAdmin.tsx`, `HistorialGastos.tsx` y `ModalCartolaDetalle.tsx`.
+      - Soporte para comprobantes en imagen y documentos PDF (`<iframe>`).
+      - Controles de zoom con botones rápidos (1x, 1.5x, 2x, 3x, ajustar/restablecer) y zoom fino mediante rueda del mouse (`wheel`).
+      - Desplazamiento y paneo suave (`overflow: auto`, dragging/scroll) al estar ampliado.
+      - Botones de rotación en incrementos de 90° (horario y antihorario) para documentos o boletas tomadas de costado o invertidas.
+      - Enlace directo "Abrir Original" para abrir el comprobante en alta resolución en una pestaña nueva del navegador.
+    - **Corrección de Fondos Mal Asignados (`#F-xxx`):**
+      - **Migración SQL (`supabase/migration_anulacion_ajuste_fondos.sql`):**
+        - Habilita estado `'anulado'` en `fondos_asignados.estado`.
+        - Agrega columnas de auditoría `motivo_anulacion TEXT`, `anulado_at TIMESTAMPTZ`, `anulado_por UUID REFERENCES profiles(id)`.
+        - Permite `recargas_fondos.tipo` como `'ajuste'` y habilita `recargas_fondos.monto <> 0` (admite ajustes delta negativos).
+      - **Anulación Segura (`anularFondo`):**
+        - Valida en servidor que el fondo no tenga boletas aprobadas (`aplicado_a_fondo` o `cerrado`) ni devoluciones registradas (`monto_devuelto === 0`).
+        - Marca el fondo como `'anulado'` registrando el admin responsable, fecha y motivo.
+        - Las consultas de fondo vigente y registro de nuevas rendiciones ignoran fondos anulados.
+      - **Ajuste de Monto Asignado (`ajustarFondo`):**
+        - Permite rectificar el monto asignado total validando que `nuevoMonto >= total_rendido_aprobado + monto_devuelto`.
+        - Actualiza `fondos_asignados.monto_asignado`.
+        - Registra un movimiento de auditoría en `recargas_fondos` con `tipo: 'ajuste'`, delta del movimiento, motivo y admin responsable para que quede reflejado en la Cartola.
+      - **Interfaz en Cartola y Panel Admin:**
+        - Controles en `ModalCartolaDetalle.tsx` para ajustar monto o anular fondo según corresponda.
+        - Línea de tiempo en Cartola muestra los eventos de tipo `'ajuste'` y evento de `'anulado'` con motivo y responsable.
+        - Indicador de estado y badge `'✕ Anulado'` en la tabla de fondos del panel de administración.

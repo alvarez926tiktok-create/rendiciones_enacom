@@ -100,7 +100,7 @@ export default async function AdminDashboardPage() {
       email_admin: adminProfile?.email || null,
       monto: r.monto,
       motivo: r.motivo,
-      tipo: r.tipo as 'inicial' | 'recarga',
+      tipo: r.tipo as 'inicial' | 'recarga' | 'ajuste',
       created_at: r.created_at,
     };
   });
@@ -167,6 +167,9 @@ export default async function AdminDashboardPage() {
       motivo: f.motivo,
       monto_asignado: f.monto_asignado,
       estado: f.estado,
+      motivo_anulacion: f.motivo_anulacion || null,
+      anulado_at: f.anulado_at || null,
+      anulado_por: f.anulado_por || null,
       comprobante_devolucion_url: f.comprobante_devolucion_url,
       signedDevolucionUrl: f.comprobante_devolucion_url
         ? signedDevolucionMap.get(f.comprobante_devolucion_url) || null

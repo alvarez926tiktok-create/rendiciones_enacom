@@ -6,6 +6,8 @@ import {
   registrarAbonoReembolso,
   cerrarFolioDefinitivo,
   cerrarFondoDefinitivo,
+  anularFondo,
+  ajustarFondo,
   type FondoActionState,
 } from '@/app/admin/fondos-actions';
 
@@ -30,7 +32,7 @@ export interface RecargaFondoItem {
   email_admin?: string | null;
   monto: number;
   motivo?: string | null;
-  tipo: 'inicial' | 'recarga';
+  tipo: 'inicial' | 'recarga' | 'ajuste';
   created_at: string;
 }
 
@@ -68,7 +70,7 @@ export interface FondoDetalleItem {
   email_admin?: string | null;
   motivo: string;
   monto_asignado: number;
-  estado: 'activo' | 'por_devolver' | 'cerrado';
+  estado: 'activo' | 'por_devolver' | 'cerrado' | 'anulado';
   comprobante_devolucion_url: string | null;
   monto_devuelto: number;
   created_at: string;
@@ -76,6 +78,9 @@ export interface FondoDetalleItem {
   email_empleado?: string;
   area_empleado?: string;
   signedDevolucionUrl?: string | null;
+  motivo_anulacion?: string | null;
+  anulado_at?: string | null;
+  anulado_por?: string | null;
 }
 
 interface ModalCartolaDetalleProps {
@@ -116,6 +121,60 @@ export default function ModalCartolaDetalle({
   // Server actions para cierre definitivo
   const [isCerrando, setIsCerrando] = useState<boolean>(false);
   const [cierreFeedback, setCierreFeedback] = useState<string | null>(null);
+
+  // Estados para Ajuste y Anulación de Fondo
+  const [mostrarFormAjusteFondo, setMostrarFormAjusteFondo] = useState<boolean>(false);
+  const [montoAjusteInput, setMontoAjusteInput] = useState<number>(fondo?.monto_asignado || 0);
+  const [motivoAjusteInput, setMotivoAjusteInput] = useState<string>('');
+  const [isAjustando, setIsAjustando] = useState<boolean>(false);
+
+  const [mostrarConfirmAnular, setMostrarConfirmAnular] = useState<boolean>(false);
+  const [motivoAnularInput, setMotivoAnularInput] = useState<string>('');
+  const [isAnulando, setIsAnulando] = useState<boolean>(false);
+
+  const [fondoFeedback, setFondoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    if (fondo) {
+      setMontoAjusteInput(fondo.monto_asignado);
+    }
+  }, [fondo]);
+
+  const handleAjustarFondo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fondo || !isAdmin) return;
+    setIsAjustando(true);
+    setFondoFeedback(null);
+    try {
+      const res = await ajustarFondo(fondo.id, montoAjusteInput, motivoAjusteInput);
+      if (res.success) {
+        setFondoFeedback({ type: 'success', message: res.message || 'Monto de fondo ajustado correctamente.' });
+        setMostrarFormAjusteFondo(false);
+      } else if (res.error) {
+        setFondoFeedback({ type: 'error', message: res.error });
+      }
+    } finally {
+      setIsAjustando(false);
+    }
+  };
+
+  const handleAnularFondo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fondo || !isAdmin) return;
+    setIsAnulando(true);
+    setFondoFeedback(null);
+    try {
+      const res = await anularFondo(fondo.id, motivoAnularInput);
+      if (res.success) {
+        setFondoFeedback({ type: 'success', message: res.message || 'Fondo anulado correctamente.' });
+        setMostrarConfirmAnular(false);
+      } else if (res.error) {
+        setFondoFeedback({ type: 'error', message: res.error });
+      }
+    } finally {
+      setIsAnulando(false);
+    }
+  };
 
   const formatCLP = (amount: number) => {
     return new Intl.NumberFormat('es-CL', {
@@ -256,14 +315,14 @@ export default function ModalCartolaDetalle({
         {/* 2. Cuerpo desplazable */}
         <div className="p-5 overflow-y-auto space-y-5">
           {/* Alertas */}
-          {abonoState?.error && (
+          {(abonoState?.error || fondoFeedback?.type === 'error') && (
             <div className="p-3.5 rounded-xl bg-red-50 text-red-800 border border-red-200 text-xs font-bold">
-              ✕ {abonoState.error}
+              ✕ {fondoFeedback?.message || abonoState?.error}
             </div>
           )}
-          {(abonoState?.message || cierreFeedback) && (
+          {(abonoState?.message || cierreFeedback || fondoFeedback?.type === 'success') && (
             <div className="p-3.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-              ✓ {abonoState?.message || cierreFeedback}
+              ✓ {fondoFeedback?.message || abonoState?.message || cierreFeedback}
             </div>
           )}
 
@@ -541,24 +600,36 @@ export default function ModalCartolaDetalle({
                         <div key={recarga.id} className="relative">
                           <span
                             className={`absolute -left-6 top-1 h-3 w-3 rounded-full ${
-                              recarga.tipo === 'inicial' ? 'bg-sky-500' : 'bg-indigo-600'
+                              recarga.tipo === 'inicial'
+                                ? 'bg-sky-500'
+                                : recarga.tipo === 'ajuste'
+                                ? 'bg-amber-500'
+                                : 'bg-indigo-600'
                             } ring-4 ring-white`}
                           ></span>
                           <div
                             className={`border rounded-2xl p-3.5 space-y-1 ${
                               recarga.tipo === 'inicial'
                                 ? 'bg-slate-50 border-slate-200'
+                                : recarga.tipo === 'ajuste'
+                                ? 'bg-amber-50/60 border-amber-300'
                                 : 'bg-indigo-50/50 border-indigo-200'
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <span
                                 className={`text-xs font-black ${
-                                  recarga.tipo === 'inicial' ? 'text-slate-900' : 'text-indigo-950'
+                                  recarga.tipo === 'inicial'
+                                    ? 'text-slate-900'
+                                    : recarga.tipo === 'ajuste'
+                                    ? 'text-amber-950'
+                                    : 'text-indigo-950'
                                 }`}
                               >
                                 {recarga.tipo === 'inicial'
                                   ? 'Asignación Inicial de Fondo / Viático'
+                                  : recarga.tipo === 'ajuste'
+                                  ? 'Ajuste Administrativo de Saldo'
                                   : `Recarga a Fondo Asignado (#${idx})`}
                               </span>
                               <span className="text-[11px] text-slate-400">
@@ -566,9 +637,9 @@ export default function ModalCartolaDetalle({
                               </span>
                             </div>
                             <p className="text-xs text-slate-600">
-                              Monto asignado:{' '}
-                              <strong className="text-slate-900 font-black">
-                                +{formatCLP(recarga.monto)}
+                              Monto del movimiento:{' '}
+                              <strong className={`font-black ${recarga.monto > 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
+                                {recarga.monto > 0 ? `+${formatCLP(recarga.monto)}` : `-${formatCLP(Math.abs(recarga.monto))}`}
                               </strong>
                               {recarga.motivo ? (
                                 <>
@@ -579,7 +650,7 @@ export default function ModalCartolaDetalle({
                             </p>
                             {recarga.nombre_admin && (
                               <p className="text-[11px] text-slate-500 font-medium">
-                                Asignado/Recargado por: <strong className="text-slate-800">{recarga.nombre_admin}</strong>
+                                {recarga.tipo === 'ajuste' ? 'Ajustado por' : 'Asignado/Recargado por'}: <strong className="text-slate-800">{recarga.nombre_admin}</strong>
                               </p>
                             )}
                           </div>
@@ -753,6 +824,33 @@ export default function ModalCartolaDetalle({
                       </div>
                     </div>
                   )}
+
+                  {/* Evento 4.1: Anulación del Fondo */}
+                  {fondo.estado === 'anulado' && (
+                    <div className="relative">
+                      <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-red-600 ring-4 ring-white"></span>
+                      <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-red-900">
+                            ✕ Fondo Anulado por Administración
+                          </span>
+                          <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded bg-red-100 text-red-900 border border-red-300">
+                            Anulado
+                          </span>
+                        </div>
+                        {fondo.motivo_anulacion && (
+                          <p className="text-xs text-red-700">
+                            Motivo: &ldquo;{fondo.motivo_anulacion}&rdquo;
+                          </p>
+                        )}
+                        {fondo.anulado_at && (
+                          <span className="text-[11px] text-slate-400 block">
+                            Fecha de anulación: {formatDate(fondo.anulado_at)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -836,11 +934,168 @@ export default function ModalCartolaDetalle({
               </form>
             </div>
           )}
+
+          {/* 4.1 FORMULARIO PARA AJUSTAR MONTO ASIGNADO DE UN FONDO (Solo Admin) */}
+          {isAdmin && tipo === 'fondo' && fondo && mostrarFormAjusteFondo && (
+            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-300 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-900">
+                  Ajustar Monto Asignado al Fondo / Viático
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setMostrarFormAjusteFondo(false)}
+                  className="text-xs font-bold text-amber-800 hover:text-amber-950"
+                >
+                  Cancelar
+                </button>
+              </div>
+
+              <form onSubmit={handleAjustarFondo} className="space-y-3">
+                <div className="text-xs text-slate-600 bg-white/80 p-3 rounded-xl border border-amber-200 space-y-1">
+                  <p>
+                    <strong>Monto asignado actual:</strong> {formatCLP(fondo.monto_asignado)}
+                  </p>
+                  <p>
+                    <strong>Mínimo permitido:</strong> {formatCLP(totalRendidoEnFondo + montoDevueltoFondo)}{' '}
+                    <span className="text-[11px] text-slate-500">
+                      (correspondiente a gastos ya aprobados + devoluciones recibidas)
+                    </span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Nuevo Monto Total Asignado ($ CLP) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={totalRendidoEnFondo + montoDevueltoFondo}
+                      step="1"
+                      value={montoAjusteInput}
+                      onChange={(e) => setMontoAjusteInput(parseInt(e.target.value, 10) || 0)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 font-black focus:border-amber-500 focus:outline-none bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Motivo del Ajuste (Obligatorio) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ej: Corrección de digitación en asignación inicial"
+                      value={motivoAjusteInput}
+                      onChange={(e) => setMotivoAjusteInput(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarFormAjusteFondo(false)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-white border border-slate-300 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isAjustando || !motivoAjusteInput.trim() || montoAjusteInput < (totalRendidoEnFondo + montoDevueltoFondo)}
+                    className="px-4 py-2 rounded-xl text-xs font-black text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 shadow-sm"
+                  >
+                    {isAjustando ? 'Guardando Ajuste...' : 'Guardar Ajuste de Monto'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 4.2 CONFIRMACIÓN DE ANULACIÓN DE FONDO (Solo Admin) */}
+          {isAdmin && tipo === 'fondo' && fondo && mostrarConfirmAnular && (
+            <div className="p-4 rounded-2xl bg-red-50 border border-red-300 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-red-900 flex items-center gap-1.5">
+                  <span>✕</span> Anular Fondo Erróneo
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setMostrarConfirmAnular(false)}
+                  className="text-xs font-bold text-red-800 hover:text-red-950"
+                >
+                  Cancelar
+                </button>
+              </div>
+
+              {gastosAprobadosFondo.length > 0 || (fondo.monto_devuelto || 0) > 0 ? (
+                <div className="text-xs text-red-700 bg-white/80 p-3 rounded-xl border border-red-200 space-y-1">
+                  <p className="font-bold">No es posible anular este fondo.</p>
+                  <p>
+                    Este fondo ya registra {gastosAprobadosFondo.length} boleta(s) aprobada(s) o devoluciones registradas.
+                    Para corregir el monto, utiliza la opción <strong>Ajustar Monto Asignado</strong>, o rechaza/elimina previamente las rendiciones correspondientes.
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarConfirmAnular(false)}
+                      className="px-3 py-1.5 rounded-lg bg-red-100 text-red-800 font-bold text-xs"
+                    >
+                      Entendido
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleAnularFondo} className="space-y-3">
+                  <div className="text-xs text-red-800 bg-white/80 p-3 rounded-xl border border-red-200 space-y-1">
+                    <p className="font-bold">¿Estás seguro de anular este fondo?</p>
+                    <p>
+                      El fondo quedará marcado como <strong>Anulado</strong> con registro de auditoría y no podrá ser utilizado por el colaborador.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-red-900 mb-1">
+                      Motivo de Anulación (Obligatorio) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ej: Fondo asignado por error a colaborador equivocado"
+                      value={motivoAnularInput}
+                      onChange={(e) => setMotivoAnularInput(e.target.value)}
+                      className="w-full rounded-xl border border-red-300 px-3 py-2 text-sm text-slate-900 focus:border-red-500 focus:outline-none bg-white"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarConfirmAnular(false)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-white border border-slate-300 hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isAnulando || !motivoAnularInput.trim()}
+                      className="px-4 py-2 rounded-xl text-xs font-black text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 shadow-sm"
+                    >
+                      {isAnulando ? 'Anulando Fondo...' : 'Confirmar Anulación de Fondo'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 5. Footer con Acciones Rápidas */}
         <div className="bg-slate-50 p-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Si es Admin viendo un Gasto con saldo pendiente */}
             {isAdmin && tipo === 'gasto' && gasto && saldoPendienteReembolso > 0 && !mostrarFormAbono && (
               <button
@@ -852,8 +1107,39 @@ export default function ModalCartolaDetalle({
               </button>
             )}
 
+            {/* Si es Admin viendo un Fondo no cerrado ni anulado */}
+            {isAdmin && tipo === 'fondo' && fondo && fondo.estado !== 'cerrado' && fondo.estado !== 'anulado' && (
+              <>
+                {!mostrarFormAjusteFondo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMostrarFormAjusteFondo(true);
+                      setMostrarConfirmAnular(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs shadow-sm transition-colors"
+                  >
+                    Ajustar Monto Asignado
+                  </button>
+                )}
+
+                {!mostrarConfirmAnular && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMostrarConfirmAnular(true);
+                      setMostrarFormAjusteFondo(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-red-300 bg-white hover:bg-red-50 text-red-700 font-bold text-xs shadow-sm transition-colors"
+                  >
+                    ✕ Anular Fondo Erróneo
+                  </button>
+                )}
+              </>
+            )}
+
             {/* Si es Admin, botón para Cerrar Folio Definitivamente */}
-            {isAdmin && ((tipo === 'gasto' && gasto?.estado !== 'cerrado') || (tipo === 'fondo' && fondo?.estado !== 'cerrado')) && (
+            {isAdmin && ((tipo === 'gasto' && gasto?.estado !== 'cerrado') || (tipo === 'fondo' && fondo?.estado !== 'cerrado' && fondo?.estado !== 'anulado')) && (
               <button
                 type="button"
                 disabled={isCerrando}
@@ -865,7 +1151,7 @@ export default function ModalCartolaDetalle({
             )}
 
             {/* Si es Empleado viendo un Fondo con saldo a favor de empresa */}
-            {!isAdmin && tipo === 'fondo' && fondo && saldoRestanteFondo > 0 && onDevolverSobrante && (
+            {!isAdmin && tipo === 'fondo' && fondo && fondo.estado !== 'anulado' && saldoRestanteFondo > 0 && onDevolverSobrante && (
               <button
                 type="button"
                 onClick={onDevolverSobrante}

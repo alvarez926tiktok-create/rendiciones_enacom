@@ -4,6 +4,7 @@ import { useState, useMemo, useActionState, useEffect, useRef } from 'react';
 import { modificarGasto, eliminarGasto, type FormState } from '@/app/rendiciones/actions';
 import { formatFolioFondo, formatFolioGasto, formatFolioReembolso } from '@/lib/folios';
 import ModalCartolaDetalle, { type AbonoItem, type FondoDetalleItem, type GastoDetalleItem, type RecargaFondoItem } from '@/components/ModalCartolaDetalle';
+import VisorComprobanteModal from '@/components/VisorComprobanteModal';
 
 export type GastoItem = {
   id: string;
@@ -500,35 +501,12 @@ export default function HistorialGastos({
       )}
 
       {/* Modal Visor de Foto */}
-      {modalFoto && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setModalFoto(null)}
-        >
-          <div
-            className="relative max-w-lg w-full bg-slate-900 rounded-2xl overflow-hidden p-2 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center p-2 text-white">
-              <span className="text-xs font-semibold">{modalFotoTitulo}</span>
-              <button
-                type="button"
-                onClick={() => setModalFoto(null)}
-                className="text-white hover:text-red-400 font-bold text-sm bg-white/10 hover:bg-white/20 rounded-lg px-2.5 py-1"
-              >
-                ✕ Cerrar
-              </button>
-            </div>
-            <div className="flex justify-center bg-black rounded-xl overflow-hidden max-h-[75vh]">
-              <img
-                src={modalFoto}
-                alt="Comprobante en alta resolución"
-                className="max-h-[75vh] w-auto object-contain"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <VisorComprobanteModal
+        isOpen={Boolean(modalFoto)}
+        onClose={() => setModalFoto(null)}
+        imageUrl={modalFoto}
+        titulo={modalFotoTitulo}
+      />
 
       {/* Modal Cartola / Detalle de Gasto para Empleado */}
       {selectedGastoCartola && (

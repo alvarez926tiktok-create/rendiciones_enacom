@@ -67,7 +67,7 @@ export async function registrarGasto(prevState: FormState | null, formData: Form
         .eq('user_id', user.id)
         .single();
 
-      if (!fondoCheck || fondoCheck.estado === 'cerrado') {
+      if (!fondoCheck || fondoCheck.estado === 'cerrado' || fondoCheck.estado === 'anulado') {
         return { error: 'El fondo asignado seleccionado ya no está activo.' };
       }
 
@@ -286,7 +286,7 @@ export async function modificarGasto(
             .eq('id', fId)
             .single();
 
-          if (fCheck) {
+          if (fCheck && fCheck.estado !== 'cerrado' && fCheck.estado !== 'anulado') {
             const { data: otrosGastos } = await supabase
               .from('gastos')
               .select('monto, estado')

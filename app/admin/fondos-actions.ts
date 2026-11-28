@@ -651,3 +651,186 @@ export async function rechazarGasto(gastoId: string, motivo: string): Promise<Fo
     return { error: err.message || 'Error desconocido al rechazar la rendición.' };
   }
 }
+
+// 8. Anular Fondo Erróneo (Admin) - Solo si no tiene rendiciones aprobadas ni devoluciones
+export async function anularFondo(fondoId: string, motivo: string): Promise<FondoActionState> {
+  const adminUser = await verificarAdmin();
+  if (!adminUser) {
+    return { error: 'Acceso no autorizado. Se requieren permisos de administrador.' };
+  }
+
+  if (!fondoId) {
+    return { error: 'Identificador de fondo no válido.' };
+  }
+
+  const motivoTrimmed = motivo?.trim();
+  if (!motivoTrimmed) {
+    return { error: 'Debes indicar el motivo de la anulación para la auditoría.' };
+  }
+
+  try {
+    const supabase = await createClient();
+
+    // 1. Obtener datos del fondo
+    const { data: fondo, error: fetchFondoError } = await supabase
+      .from('fondos_asignados')
+      .select('id, correlativo, user_id, monto_asignado, estado, monto_devuelto')
+      .eq('id', fondoId)
+      .single();
+
+    if (fetchFondoError || !fondo) {
+      return { error: 'El fondo no fue encontrado.' };
+    }
+
+    if (fondo.estado === 'anulado') {
+      return { error: 'Este fondo ya ha sido anulado previamente.' };
+    }
+
+    if (fondo.monto_devuelto > 0) {
+      return { error: 'No se puede anular un fondo que ya registra devoluciones de dinero de sobrante.' };
+    }
+
+    // 2. Verificar que no tenga gastos aprobados vinculados
+    const { data: gastosVinculados } = await supabase
+      .from('gastos')
+      .select('id, estado, numero_comprobante')
+      .eq('fondo_id', fondoId);
+
+    const gastosValidos = (gastosVinculados || []).filter((g) => g.estado !== 'rechazado');
+    if (gastosValidos.length > 0) {
+      return {
+        error: `No se puede anular el fondo porque tiene ${gastosValidos.length} rendición(es) asociadas (aprobadas o pendientes). Debes rechazar o desvincular los gastos antes de anular.`,
+      };
+    }
+
+    // 3. Marcar fondo como 'anulado'
+    const nowIso = new Date().toISOString();
+    const { error: updateError } = await supabase
+      .from('fondos_asignados')
+      .update({
+        estado: 'anulado',
+        motivo_anulacion: motivoTrimmed,
+        anulado_por: adminUser.id,
+        anulado_at: nowIso,
+      })
+      .eq('id', fondoId);
+
+    if (updateError) {
+      return { error: `Error al anular fondo: ${updateError.message}` };
+    }
+
+    revalidatePath('/admin');
+    revalidatePath('/rendiciones');
+
+    return {
+      success: true,
+      message: `Fondo #${fondo.correlativo || fondo.id.slice(0, 6)} anulado correctamente. El saldo ha sido revertido y el colaborador quedó liberado.`,
+    };
+  } catch (err: any) {
+    console.error('Error inesperado en anularFondo:', err);
+    return { error: err.message || 'Error desconocido al anular el fondo.' };
+  }
+}
+
+// 9. Ajustar Monto Asignado de Fondo (Admin) - Con auditoría y validación estricta de saldo
+export async function ajustarFondo(
+  fondoId: string,
+  nuevoMonto: number,
+  motivo: string
+): Promise<FondoActionState> {
+  const adminUser = await verificarAdmin();
+  if (!adminUser) {
+    return { error: 'Acceso no autorizado. Se requieren permisos de administrador.' };
+  }
+
+  if (!fondoId) {
+    return { error: 'Identificador de fondo no válido.' };
+  }
+
+  if (isNaN(nuevoMonto) || nuevoMonto <= 0) {
+    return { error: 'El nuevo monto asignado debe ser un número entero positivo mayor a 0.' };
+  }
+
+  const motivoTrimmed = motivo?.trim();
+  if (!motivoTrimmed) {
+    return { error: 'Debes indicar el motivo del ajuste para la cartola de auditoría.' };
+  }
+
+  try {
+    const supabase = await createClient();
+
+    // 1. Obtener fondo
+    const { data: fondo, error: fetchFondoError } = await supabase
+      .from('fondos_asignados')
+      .select('id, correlativo, user_id, monto_asignado, estado, monto_devuelto')
+      .eq('id', fondoId)
+      .single();
+
+    if (fetchFondoError || !fondo) {
+      return { error: 'El fondo no fue encontrado.' };
+    }
+
+    if (fondo.estado === 'anulado') {
+      return { error: 'No se puede ajustar un fondo que ha sido anulado.' };
+    }
+
+    if (fondo.estado === 'cerrado') {
+      return { error: 'No se puede ajustar un fondo que ya ha sido cerrado definitivamente.' };
+    }
+
+    // 2. Calcular gastos aprobados y devoluciones para asegurar que nuevoMonto no deje saldo negativo
+    const { data: gastosFondo } = await supabase
+      .from('gastos')
+      .select('monto, estado')
+      .eq('fondo_id', fondoId)
+      .in('estado', ['aplicado_a_fondo', 'cerrado']);
+
+    const totalRendidoAprobado = (gastosFondo || []).reduce((sum, g) => sum + g.monto, 0);
+    const minimoPermitido = totalRendidoAprobado + (fondo.monto_devuelto || 0);
+
+    if (nuevoMonto < minimoPermitido) {
+      const minFmt = new Intl.NumberFormat('es-CL').format(minimoPermitido);
+      return {
+        error: `El nuevo monto asignado no puede ser menor a lo ya rendido y devuelto ($${minFmt}).`,
+      };
+    }
+
+    const delta = nuevoMonto - fondo.monto_asignado;
+    if (delta === 0) {
+      return { error: 'El nuevo monto es idéntico al monto asignado actual.' };
+    }
+
+    // 3. Actualizar monto_asignado en fondos_asignados
+    const { error: updateFondoError } = await supabase
+      .from('fondos_asignados')
+      .update({
+        monto_asignado: nuevoMonto,
+      })
+      .eq('id', fondoId);
+
+    if (updateFondoError) {
+      return { error: `Error al actualizar fondo: ${updateFondoError.message}` };
+    }
+
+    // 4. Registrar evento de ajuste en recargas_fondos
+    await supabase.from('recargas_fondos').insert({
+      fondo_id: fondo.id,
+      admin_id: adminUser.id,
+      monto: delta,
+      motivo: `Ajuste administrativo: ${motivoTrimmed}`,
+      tipo: 'ajuste',
+    });
+
+    revalidatePath('/admin');
+    revalidatePath('/rendiciones');
+
+    const deltaFmt = new Intl.NumberFormat('es-CL', { signDisplay: 'always' }).format(delta);
+    return {
+      success: true,
+      message: `Fondo #${fondo.correlativo || fondo.id.slice(0, 6)} ajustado exitosamente a $${new Intl.NumberFormat('es-CL').format(nuevoMonto)} (${deltaFmt}).`,
+    };
+  } catch (err: any) {
+    console.error('Error inesperado en ajustarFondo:', err);
+    return { error: err.message || 'Error desconocido al ajustar el fondo.' };
+  }
+}

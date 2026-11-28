@@ -122,7 +122,7 @@ export default async function RendicionesPage() {
       email_admin: adminProfile?.email || null,
       monto: r.monto,
       motivo: r.motivo,
-      tipo: r.tipo as 'inicial' | 'recarga',
+      tipo: r.tipo as 'inicial' | 'recarga' | 'ajuste',
       created_at: r.created_at,
     };
   });
@@ -227,6 +227,9 @@ export default async function RendicionesPage() {
         motivo: f.motivo,
         monto_asignado: f.monto_asignado,
         estado: f.estado,
+        motivo_anulacion: f.motivo_anulacion || null,
+        anulado_at: f.anulado_at || null,
+        anulado_por: f.anulado_por || null,
         comprobante_devolucion_url: f.comprobante_devolucion_url || null,
         signedDevolucionUrl: f.comprobante_devolucion_url ? signedMap.get(f.comprobante_devolucion_url) || null : null,
         monto_devuelto: f.monto_devuelto || 0,
@@ -274,6 +277,9 @@ export default async function RendicionesPage() {
         motivo: f.motivo,
         monto_asignado: f.monto_asignado,
         estado: f.estado,
+        motivo_anulacion: f.motivo_anulacion || null,
+        anulado_at: f.anulado_at || null,
+        anulado_por: f.anulado_por || null,
         comprobante_devolucion_url: f.comprobante_devolucion_url || null,
         signedDevolucionUrl: null,
         monto_devuelto: f.monto_devuelto || 0,

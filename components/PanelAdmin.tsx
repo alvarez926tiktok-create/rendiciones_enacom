@@ -12,6 +12,7 @@ import {
 } from '@/app/admin/fondos-actions';
 import { formatFolioFondo, formatFolioGasto, formatFolioReembolso } from '@/lib/folios';
 import ModalCartolaDetalle, { type AbonoItem, type RecargaFondoItem } from '@/components/ModalCartolaDetalle';
+import VisorComprobanteModal from '@/components/VisorComprobanteModal';
 
 export interface GastoAdminItem {
   id: string;
@@ -45,7 +46,10 @@ export interface FondoAdminItem {
   email_admin?: string | null;
   motivo: string;
   monto_asignado: number;
-  estado: 'activo' | 'por_devolver' | 'cerrado';
+  estado: 'activo' | 'por_devolver' | 'cerrado' | 'anulado';
+  motivo_anulacion?: string | null;
+  anulado_at?: string | null;
+  anulado_por?: string | null;
   comprobante_devolucion_url: string | null;
   signedDevolucionUrl?: string | null;
   monto_devuelto: number;
@@ -736,14 +740,16 @@ export default function PanelAdmin({
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                              f.estado === 'cerrado'
+                              f.estado === 'anulado'
+                                ? 'bg-red-100 text-red-900 border border-red-300'
+                                : f.estado === 'cerrado'
                                 ? 'bg-slate-100 text-slate-800'
                                 : saldo > 0
                                 ? 'bg-amber-100 text-amber-900 border border-amber-200'
                                 : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
                             }`}
                           >
-                            {f.estado}
+                            {f.estado === 'anulado' ? '✕ Anulado' : f.estado}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
@@ -1843,50 +1849,14 @@ export default function PanelAdmin({
       )}
 
       {/* 10. MODAL VISOR DE FOTOGRAFÍAS */}
-      {modalTitle && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 print:hidden"
-          onClick={closeModal}
-        >
-          <div
-            className="relative max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-700"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b border-slate-800 text-white">
-              <h3 className="text-sm font-bold truncate pr-4">{modalTitle}</h3>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="text-white hover:text-red-400 bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1 text-xs font-bold transition-colors"
-              >
-                ✕ Cerrar
-              </button>
-            </div>
-
-            <div className="flex items-center justify-center bg-black p-2 min-h-[300px] max-h-[75vh]">
-              {modalLoading && (
-                <div className="text-slate-400 text-xs font-medium animate-pulse">
-                  Cargando imagen en alta resolución...
-                </div>
-              )}
-
-              {modalError && (
-                <div className="text-red-400 text-xs font-semibold p-4 text-center">
-                  {modalError}
-                </div>
-              )}
-
-              {modalImageUrl && (
-                <img
-                  src={modalImageUrl}
-                  alt={modalTitle}
-                  className="max-h-[70vh] w-auto object-contain rounded-lg"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <VisorComprobanteModal
+        isOpen={Boolean(modalTitle)}
+        onClose={closeModal}
+        imageUrl={modalImageUrl}
+        titulo={modalTitle || ''}
+        loading={modalLoading}
+        error={modalError}
+      />
     </div>
   );
 }
