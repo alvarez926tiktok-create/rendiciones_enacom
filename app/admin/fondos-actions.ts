@@ -716,6 +716,16 @@ export async function anularFondo(fondoId: string, motivo: string): Promise<Fond
       .eq('id', fondoId);
 
     if (updateError) {
+      if (
+        updateError.message.includes('schema cache') ||
+        updateError.message.includes('anulado_at') ||
+        updateError.message.includes('fondos_asignados_estado_check')
+      ) {
+        return {
+          error:
+            'Falta aplicar la migración SQL en Supabase. Ejecuta el script "supabase/migration_anulacion_ajuste_fondos.sql" en el SQL Editor de tu consola de Supabase.',
+        };
+      }
       return { error: `Error al anular fondo: ${updateError.message}` };
     }
 
@@ -813,13 +823,17 @@ export async function ajustarFondo(
     }
 
     // 4. Registrar evento de ajuste en recargas_fondos
-    await supabase.from('recargas_fondos').insert({
+    const { error: recargaError } = await supabase.from('recargas_fondos').insert({
       fondo_id: fondo.id,
       admin_id: adminUser.id,
       monto: delta,
       motivo: `Ajuste administrativo: ${motivoTrimmed}`,
       tipo: 'ajuste',
     });
+
+    if (recargaError) {
+      console.warn('Aviso al insertar recargas_fondos en ajuste:', recargaError);
+    }
 
     revalidatePath('/admin');
     revalidatePath('/rendiciones');

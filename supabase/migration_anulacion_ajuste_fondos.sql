@@ -26,3 +26,6 @@ ALTER TABLE public.recargas_fondos DROP CONSTRAINT IF EXISTS recargas_fondos_mon
 ALTER TABLE public.recargas_fondos
   ADD CONSTRAINT recargas_fondos_monto_check
   CHECK (monto <> 0);
+
+-- 4. RECARGAR SCHEMA CACHE DE POSTGREST INMEDIATAMENTE
+NOTIFY pgrst, 'reload schema';
