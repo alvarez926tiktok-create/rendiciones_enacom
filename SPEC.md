@@ -247,3 +247,15 @@ Registro de pagos parciales o abonos realizados por la empresa para cubrir gasto
       - En `PanelAdmin.tsx`: muestra en la tabla y tarjetas móviles el administrador revisor y fecha de aprobación/rechazo.
       - En `ModalCartolaDetalle.tsx`: muestra en el historial cronológico el administrador que aprobó/rechazó cada boleta, así como el admin que efectuó cada abono o recarga.
       - En `HistorialGastos.tsx`: el empleado visualiza con transparencia quién y cuándo revisó cada una de sus rendiciones.
+
+11. **Fase 11: Liquidación Consolidada de Reembolsos por Colaborador y Modalidad Dual**
+    - **Operación Dual Coexistente:**
+      - Mantiene intacta la opción de pago individual o abono parcial boleta por boleta (`reembolsarGasto` y `registrarAbonoReembolso`) para casos de pago priorizado o escalonado.
+      - Agrega la acción consolidada de liquidación total por colaborador (`liquidarReembolsosUsuario`).
+    - **Servidor y Almacenamiento Eficiente:**
+      - Sube una sola vez el comprobante bancario único a Supabase Storage (`reembolsos/${userId}_liquidacion_${timestamp}.${ext}`).
+      - Calcula los saldos pendientes exactos de todas las rendiciones en estado `'por_pagar'` del colaborador.
+      - Registra atómicamente los abonos en `abonos_reembolsos` y actualiza todos los gastos a `'cerrado'` con auditoría (`revisado_por`, `revisado_at`).
+    - **Interfaz de Usuario (Panel Administrador):**
+      - Al filtrar por un colaborador con saldo pendiente, se despliega un banner de liquidación y un botón destacado en la cabecera de la tabla.
+      - Modal de liquidación con desglose de comprobantes incluidos, suma total calculada, subida única de comprobante de transferencia y nota de referencia TEF.

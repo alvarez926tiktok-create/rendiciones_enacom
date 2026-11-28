@@ -5,6 +5,7 @@ import { obtenerUrlComprobante } from '@/app/admin/actions';
 import {
   asignarFondo,
   reembolsarGasto,
+  liquidarReembolsosUsuario,
   aprobarGasto,
   rechazarGasto,
   type FondoActionState,
@@ -144,9 +145,16 @@ export default function PanelAdmin({
     reembolsarGasto,
     null
   );
+  const [liquidarState, liquidarAction, isLiquidando] = useActionState<FondoActionState | null, FormData>(
+    liquidarReembolsosUsuario,
+    null
+  );
+
+  const [modalLiquidarOpen, setModalLiquidarOpen] = useState<boolean>(false);
 
   const asignarFormRef = useRef<HTMLFormElement>(null);
   const reembolsarFormRef = useRef<HTMLFormElement>(null);
+  const liquidarFormRef = useRef<HTMLFormElement>(null);
 
   // Manejo de Aprobación de Gasto
   const handleAprobarGasto = async (gastoId: string) => {
@@ -206,6 +214,13 @@ export default function PanelAdmin({
       reembolsarFormRef.current?.reset();
     }
   }, [reembolsarState?.success]);
+
+  useEffect(() => {
+    if (liquidarState?.success) {
+      setModalLiquidarOpen(false);
+      liquidarFormRef.current?.reset();
+    }
+  }, [liquidarState?.success]);
 
   // Formateadores
   const formatCLP = (amount: number) => {
@@ -334,6 +349,29 @@ export default function PanelAdmin({
         return sum + pendiente;
       }, 0);
   }, [filteredGastos, abonosPorGasto]);
+
+  // Perfil del colaborador seleccionado (si aplica)
+  const selectedProfile = useMemo(() => {
+    if (selectedUser === 'Todos') return null;
+    return profiles.find((p) => p.id === selectedUser) || null;
+  }, [profiles, selectedUser]);
+
+  // Rendiciones pendientes de reembolso del colaborador seleccionado
+  const reembolsosPendientesUsuario = useMemo(() => {
+    if (selectedUser === 'Todos') return [];
+    return gastos.filter(
+      (g) => g.user_id === selectedUser && g.tipo_rendicion === 'reembolso' && g.estado === 'por_pagar'
+    );
+  }, [gastos, selectedUser]);
+
+  // Monto total acumulado pendiente de pago para el colaborador seleccionado
+  const deudaTotalUsuario = useMemo(() => {
+    return reembolsosPendientesUsuario.reduce((sum, g) => {
+      const abonosGasto = abonosPorGasto.get(g.id) || [];
+      const abonado = abonosGasto.reduce((s, a) => s + a.monto_abonado, 0);
+      return sum + Math.max(0, g.monto - abonado);
+    }, 0);
+  }, [reembolsosPendientesUsuario, abonosPorGasto]);
 
   // 2. Total Fondos Activos / Por Devolver
   const totalFondosActivos = useMemo(() => {
@@ -496,9 +534,9 @@ export default function PanelAdmin({
       </div>
 
       {/* Alertas */}
-      {(asignarState?.message || reembolsarState?.message || adminFeedback?.type === 'success') && (
+      {(asignarState?.message || reembolsarState?.message || liquidarState?.message || adminFeedback?.type === 'success') && (
         <div className="p-4 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-sm font-bold flex items-center justify-between shadow-sm">
-          <span>✓ {adminFeedback?.message || asignarState?.message || reembolsarState?.message}</span>
+          <span>✓ {adminFeedback?.message || asignarState?.message || reembolsarState?.message || liquidarState?.message}</span>
           <button
             type="button"
             onClick={() => setAdminFeedback(null)}
@@ -508,9 +546,9 @@ export default function PanelAdmin({
           </button>
         </div>
       )}
-      {(asignarState?.error || reembolsarState?.error || adminFeedback?.type === 'error') && (
+      {(asignarState?.error || reembolsarState?.error || liquidarState?.error || adminFeedback?.type === 'error') && (
         <div className="p-4 rounded-xl bg-red-50 text-red-800 border border-red-200 text-sm font-bold flex items-center justify-between shadow-sm">
-          <span>✕ {adminFeedback?.message || asignarState?.error || reembolsarState?.error}</span>
+          <span>✕ {adminFeedback?.message || asignarState?.error || reembolsarState?.error || liquidarState?.error}</span>
           <button
             type="button"
             onClick={() => setAdminFeedback(null)}
@@ -895,6 +933,38 @@ export default function PanelAdmin({
         </div>
       </section>
 
+      {/* Banner de Acción Rápida: Pagar el Total por Colaborador */}
+      {selectedUser !== 'Todos' && deudaTotalUsuario > 0 && selectedProfile && (
+        <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-white border border-emerald-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-sm print:hidden">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="text-xs font-black uppercase tracking-wider text-emerald-900">
+                Liquidación de Reembolsos Pendientes
+              </span>
+            </div>
+            <p className="text-sm text-slate-700">
+              <strong>{selectedProfile.nombre}</strong> ({selectedProfile.area}) tiene{' '}
+              <strong className="text-emerald-950 font-bold">{reembolsosPendientesUsuario.length}</strong> rendición(es) de reembolso por pagar por un total acumulado de{' '}
+              <strong className="text-emerald-900 font-black text-base">{formatCLP(deudaTotalUsuario)}</strong>.
+            </p>
+            <p className="text-xs text-slate-500">
+              Puedes pagar las rendiciones de forma individual en la tabla o liquidar el saldo total en una sola transferencia bancaria consolidada.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModalLiquidarOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all whitespace-nowrap hover:shadow-lg active:scale-95"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            Pagar el Total ({formatCLP(deudaTotalUsuario)})
+          </button>
+        </div>
+      )}
+
       {/* 6. TABLA CON FOLIOS CORTOS Y CARTOLA */}
       <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm print:border-none print:shadow-none">
         <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
@@ -906,6 +976,19 @@ export default function PanelAdmin({
               Mostrando {filteredGastos.length} comprobantes coincidentes
             </p>
           </div>
+
+          {selectedUser !== 'Todos' && deudaTotalUsuario > 0 && selectedProfile && (
+            <button
+              type="button"
+              onClick={() => setModalLiquidarOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm transition-colors whitespace-nowrap"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+              </svg>
+              Pagar el Total ({formatCLP(deudaTotalUsuario)})
+            </button>
+          )}
         </div>
 
         {filteredGastos.length === 0 ? (
@@ -1573,6 +1656,169 @@ export default function PanelAdmin({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 8.2 MODAL LIQUIDAR / PAGAR TOTAL DE REEMBOLSOS POR COLABORADOR */}
+      {modalLiquidarOpen && selectedProfile && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 overflow-y-auto"
+          onClick={() => setModalLiquidarOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-8 max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header del modal */}
+            <div className="flex justify-between items-start pb-3 border-b border-slate-100">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-900 border border-emerald-200">
+                    Liquidación Consolidada
+                  </span>
+                  <span className="text-xs text-slate-500 font-bold">
+                    {reembolsosPendientesUsuario.length} boleta(s)
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-slate-900 mt-1">
+                  Pagar el Total a {selectedProfile.nombre}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {selectedProfile.email} • Área: {selectedProfile.area}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalLiquidarOpen(false)}
+                className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl p-2 text-sm font-bold transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            {liquidarState?.error && (
+              <div className="p-3.5 rounded-xl bg-red-50 text-red-800 border border-red-200 text-xs font-bold">
+                ✕ {liquidarState.error}
+              </div>
+            )}
+
+            {/* Desglose de rendiciones a saldar */}
+            <div className="overflow-y-auto space-y-3 flex-1 pr-1">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                Rendiciones incluidas en esta transferencia:
+              </span>
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/50 max-h-48 overflow-y-auto">
+                {reembolsosPendientesUsuario.map((g) => {
+                  const abonosGasto = abonosPorGasto.get(g.id) || [];
+                  const abonado = abonosGasto.reduce((s, a) => s + a.monto_abonado, 0);
+                  const saldoGasto = Math.max(0, g.monto - abonado);
+
+                  return (
+                    <div key={g.id} className="p-3 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 text-[11px]">
+                            {formatFolioReembolso(g.correlativo, g.id)}
+                          </span>
+                          <span className="font-semibold text-slate-800">
+                            Doc #{g.numero_comprobante} ({g.categoria})
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
+                          Fecha: {formatDate(g.created_at)}
+                          {abonado > 0 && ` • Abonado previo: ${formatCLP(abonado)}`}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-black text-slate-900 block text-sm">
+                          {formatCLP(saldoGasto)}
+                        </span>
+                        {abonado > 0 && (
+                          <span className="text-[10px] text-slate-400">
+                            de {formatCLP(g.monto)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Total a transferir */}
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 block">
+                    Monto Total a Transferir
+                  </span>
+                  <span className="text-[11px] text-emerald-700">
+                    Suma exacta de las {reembolsosPendientesUsuario.length} rendiciones
+                  </span>
+                </div>
+                <span className="text-2xl font-black text-emerald-950">
+                  {formatCLP(deudaTotalUsuario)}
+                </span>
+              </div>
+
+              {/* Formulario de liquidación */}
+              <form ref={liquidarFormRef} action={liquidarAction} className="space-y-4 pt-1">
+                <input type="hidden" name="userId" value={selectedUser} />
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Comprobante de Transferencia Bancaria Única *
+                  </label>
+                  <input
+                    type="file"
+                    name="comprobantePago"
+                    accept="image/*,application/pdf"
+                    required
+                    className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 border border-slate-200 rounded-xl bg-slate-50 p-1 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Adjunta la captura o comprobante de la transferencia realizada al colaborador por el total consolidado ({formatCLP(deudaTotalUsuario)}).
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Referencia o Nota de la Transferencia (Opcional)
+                  </label>
+                  <input
+                    type="text"
+                    name="notas"
+                    placeholder="Ej: Transferencia TEF #948281 Banco de Chile..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 font-medium focus:border-emerald-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setModalLiquidarOpen(false)}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLiquidando || deudaTotalUsuario <= 0}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 shadow-md transition-colors"
+                  >
+                    {isLiquidando ? (
+                      <>
+                        <span className="h-3.5 w-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+                        Liquidando rendiciones...
+                      </>
+                    ) : (
+                      <>
+                        ✓ Confirmar Pago Total de {formatCLP(deudaTotalUsuario)}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       )}

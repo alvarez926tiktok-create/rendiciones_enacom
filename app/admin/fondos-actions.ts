@@ -230,6 +230,146 @@ export async function reembolsarGasto(
   }
 }
 
+// 2.1 Liquidación Consolidada de Todos los Reembolsos Pendientes de un Usuario
+export async function liquidarReembolsosUsuario(
+  prevState: FondoActionState | null,
+  formData: FormData
+): Promise<FondoActionState> {
+  const adminUser = await verificarAdmin();
+  if (!adminUser) {
+    return { error: 'Acceso no autorizado. Se requieren permisos de administrador.' };
+  }
+
+  const userId = formData.get('userId') as string;
+  const comprobantePago = formData.get('comprobantePago') as File | null;
+  const notasInput = (formData.get('notas') as string)?.trim();
+
+  if (!userId) {
+    return { error: 'Debes seleccionar un colaborador.' };
+  }
+  if (!comprobantePago || comprobantePago.size === 0) {
+    return { error: 'Debes adjuntar el comprobante o captura de la transferencia bancaria consolidada.' };
+  }
+
+  try {
+    const supabase = await createClient();
+
+    // 1. Obtener todas las rendiciones de tipo reembolso en estado 'por_pagar' para este usuario
+    const { data: gastosPendientes, error: fetchError } = await supabase
+      .from('gastos')
+      .select('id, correlativo, monto, numero_comprobante, categoria')
+      .eq('user_id', userId)
+      .eq('tipo_rendicion', 'reembolso')
+      .eq('estado', 'por_pagar');
+
+    if (fetchError || !gastosPendientes || gastosPendientes.length === 0) {
+      return { error: 'No se encontraron rendiciones de reembolso pendientes de pago para este colaborador.' };
+    }
+
+    // 2. Obtener los abonos previos de estas boletas para calcular saldos reales
+    const gastoIds = gastosPendientes.map((g) => g.id);
+    const { data: abonosPrevios } = await supabase
+      .from('abonos_reembolsos')
+      .select('gasto_id, monto_abonado')
+      .in('gasto_id', gastoIds);
+
+    const abonosPorGasto = new Map<string, number>();
+    (abonosPrevios || []).forEach((a) => {
+      abonosPorGasto.set(a.gasto_id, (abonosPorGasto.get(a.gasto_id) || 0) + a.monto_abonado);
+    });
+
+    // 3. Subir el comprobante bancario único a storage
+    const timestamp = Date.now();
+    const extension = comprobantePago.name.split('.').pop() || 'jpg';
+    const filePath = `reembolsos/${userId}_liquidacion_${timestamp}.${extension}`;
+
+    const arrayBuffer = await comprobantePago.arrayBuffer();
+    const fileBuffer = Buffer.from(arrayBuffer);
+
+    const { error: uploadError } = await supabase.storage
+      .from('comprobantes')
+      .upload(filePath, fileBuffer, {
+        contentType: comprobantePago.type || 'image/jpeg',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      console.error('Error al subir comprobante de liquidación:', uploadError);
+      return { error: `Error al subir comprobante: ${uploadError.message}` };
+    }
+
+    const notaFinal = notasInput
+      ? `Liquidación consolidada: ${notasInput}`
+      : 'Liquidación consolidada de reembolsos';
+    const nowIso = new Date().toISOString();
+
+    let totalLiquidado = 0;
+    const abonosToInsert: Array<{
+      gasto_id: string;
+      admin_id: string;
+      monto_abonado: number;
+      comprobante_pago_url: string;
+      notas: string;
+    }> = [];
+
+    for (const gasto of gastosPendientes) {
+      const previoAbonado = abonosPorGasto.get(gasto.id) || 0;
+      const saldoPendiente = Math.max(0, gasto.monto - previoAbonado);
+
+      if (saldoPendiente > 0) {
+        totalLiquidado += saldoPendiente;
+        abonosToInsert.push({
+          gasto_id: gasto.id,
+          admin_id: adminUser.id,
+          monto_abonado: saldoPendiente,
+          comprobante_pago_url: filePath,
+          notas: notaFinal,
+        });
+      }
+    }
+
+    // 4. Registrar abonos en 'abonos_reembolsos' para trazabilidad contable
+    if (abonosToInsert.length > 0) {
+      const { error: insertAbonosError } = await supabase
+        .from('abonos_reembolsos')
+        .insert(abonosToInsert);
+
+      if (insertAbonosError) {
+        console.error('Error al registrar abonos de liquidación:', insertAbonosError);
+        await supabase.storage.from('comprobantes').remove([filePath]);
+        return { error: `Error al registrar abonos de liquidación: ${insertAbonosError.message}` };
+      }
+    }
+
+    // 5. Actualizar todos los gastos liquidados a estado 'cerrado' con auditoría
+    const { error: updateGastosError } = await supabase
+      .from('gastos')
+      .update({
+        estado: 'cerrado',
+        comprobante_pago_url: filePath,
+        revisado_por: adminUser.id,
+        revisado_at: nowIso,
+      })
+      .in('id', gastoIds);
+
+    if (updateGastosError) {
+      console.error('Error al cerrar gastos en liquidación:', updateGastosError);
+      return { error: `Error al actualizar estado de las rendiciones: ${updateGastosError.message}` };
+    }
+
+    revalidatePath('/admin');
+    revalidatePath('/rendiciones');
+
+    return {
+      success: true,
+      message: `Liquidación exitosa: se saldaron y cerraron ${gastosPendientes.length} rendición(es) por un total de $${new Intl.NumberFormat('es-CL').format(totalLiquidado)}.`,
+    };
+  } catch (err: any) {
+    console.error('Error inesperado en liquidarReembolsosUsuario:', err);
+    return { error: `Error del servidor: ${err.message || 'Error desconocido'}` };
+  }
+}
+
 // 3. Registrar un Abono Parcial o Pago en un Gasto/Reembolso
 export async function registrarAbonoReembolso(
   prevState: FondoActionState | null,
